@@ -24,6 +24,7 @@ public class TW {
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
+  [DllImport("user32.dll")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
   [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst,
@@ -51,10 +52,6 @@ public class TW {
     _hookForeground = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _proc, 0, 0, 0);
   }
 
-  public static void Reassert() {
-    if (_target != IntPtr.Zero) { SetWindowPos(_target, (IntPtr)(-1), 0, 0, 0, 0, 0x0013); }
-  }
-
   public static void StopKeepOnTop() {
     if (_hookReorder != IntPtr.Zero) { UnhookWinEvent(_hookReorder); _hookReorder = IntPtr.Zero; }
     if (_hookForeground != IntPtr.Zero) { UnhookWinEvent(_hookForeground); _hookForeground = IntPtr.Zero; }
@@ -64,7 +61,7 @@ public class TW {
   static void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
     if (_target == IntPtr.Zero || hwnd == _target) { return; }
     int now = Environment.TickCount;
-    if (now - _last < 10) { return; }
+    if (now - _last < 2) { return; }
     _last = now;
     SetWindowPos(_target, (IntPtr)(-1), 0, 0, 0, 0, 0x0013);
   }
@@ -531,6 +528,7 @@ function Set-WidgetHidden([bool]$hide) {
 
 $script:hideStrikes = 0
 $script:pendingX = $null
+$script:ownerTray = [IntPtr]::Zero
 
 function Place-Widget {
   if ($Cfg.followTaskbar) {
@@ -547,6 +545,11 @@ function Place-Widget {
   Set-WidgetHidden $false
 
   $tray = [TW]::FindWindow('Shell_TrayWnd', $null)
+  if ($tray -ne [IntPtr]::Zero -and $tray -ne $script:ownerTray) {
+    [void][TW]::SetWindowLongPtr($form.Handle, -8, $tray)
+    $script:ownerTray = $tray
+    [void][TW]::SetWindowPos($form.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
+  }
   $tbr = New-Object TW+RECT
   $haveTb = ($tray -ne [IntPtr]::Zero) -and [TW]::GetWindowRect($tray, [ref]$tbr)
 
@@ -813,9 +816,6 @@ $tAnchor = New-Object System.Windows.Forms.Timer
 $tAnchor.Interval = 1000
 $tAnchor.add_Tick({ Refresh-Theme; Place-Widget })
 
-$tTop = New-Object System.Windows.Forms.Timer
-$tTop.Interval = 120
-$tTop.add_Tick({ [TW]::Reassert() })
 
 $form.add_Shown({
   try {
@@ -826,7 +826,6 @@ $form.add_Shown({
     Invoke-Refresh
     $tData.Start()
     $tAnchor.Start()
-    $tTop.Start()
   } catch {
     Write-Log ('start BLAD: [{0}] {1}' -f $_.Exception.GetType().Name, $_.Exception.Message)
   }
@@ -839,7 +838,7 @@ $script:powerHandler = [Microsoft.Win32.PowerModeChangedEventHandler]{
 [Microsoft.Win32.SystemEvents]::add_PowerModeChanged($script:powerHandler)
 
 $form.add_FormClosed({
-  $tData.Stop(); $tAnchor.Stop(); $tTop.Stop(); $script:tRetry.Stop()
+  $tData.Stop(); $tAnchor.Stop(); $script:tRetry.Stop()
   try { [TW]::StopKeepOnTop() } catch {}
   try { [Microsoft.Win32.SystemEvents]::remove_PowerModeChanged($script:powerHandler) } catch {}
 })

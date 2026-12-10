@@ -69,9 +69,14 @@ Two earlier approaches failed and were abandoned:
 The window is a tool window (`WS_EX_TOOLWINDOW`), so it stays out of Alt+Tab and out
 of the *Apps* list in Task Manager, like any other tray helper.
 
-Staying above the taskbar is driven by `SetWinEventHook`, not by the timer: whenever
-anything shows, hides, reorders windows or takes the foreground, the widget re-asserts
-`HWND_TOPMOST` within milliseconds, backed by a 120 ms guard tick. Without it, closing the overflow icon flyout raises the taskbar
+Staying above the taskbar is not a race the widget has to keep winning. The taskbar is
+made the **owner** of the widget window (`GWLP_HWNDPARENT`), and Windows keeps an owned
+window above its owner by itself, so raising the taskbar can no longer cover the widget
+for a frame or two. Re-asserting `HWND_TOPMOST` from a `SetWinEventHook` on window
+show, hide, reorder and foreground changes is kept as a fallback for other topmost
+windows. Cross-process ownership was checked against the obvious risk: when the owner
+process dies, the owned window survives, so an Explorer restart does not take the
+widget down with it - and the owner is re-attached as soon as the new taskbar appears. Without it, closing the overflow icon flyout raises the taskbar
 above the widget and it disappears until the next tick - measured at 810 ms, which is
 exactly the blink you can see. The hook is throttled to one call per 30 ms.
 
